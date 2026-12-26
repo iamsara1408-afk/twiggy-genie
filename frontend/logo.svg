@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -14 354 102" role="img" aria-label="Twiggy Genie">
+ <title>Twiggy Genie</title>
+ <rect x="-16" y="-14" width="354" height="102" rx="20" fill="#1C090B"/>
+ <defs>
+  <linearGradient id="fls" x1="0" y1="0" x2="182" y2="0" gradientUnits="userSpaceOnUse">
+   <stop offset="0" stop-color="#F04A3A"/><stop offset=".55" stop-color="#FF6B35"/><stop offset="1" stop-color="#FF8C42"/>
+  </linearGradient>
+  <mask id="bites"><rect width="322" height="74" fill="white"/>
+   <circle cx="109" cy="17" r="5.5" fill="black"/><circle cx="114.5" cy="23" r="4.5" fill="black"/></mask>
+ </defs>
+ <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="9.5">
+  <g stroke="url(#fls)">
+   <path d="M16 15 V36 Q16 44 25 43"/>
+   <path d="M36 20 L44 43 L52 26 L60 43 L68 20"/>
+   <path d="M80 20 V43"/>
+   <g mask="url(#bites)">
+    <circle cx="100" cy="31" r="11.5"/>
+    <path d="M111.5 20 V50 Q111.5 59 102 59 Q95 59 94 53"/>
+   </g>
+   <circle cx="130" cy="31" r="11.5"/>
+   <path d="M141.5 20 V50 Q141.5 59 132 59 Q125 59 124 53"/>
+   <path d="M152 20 L164 37 L176 20 M164 37 Q163 52 153 57"/>
+  </g>
+  <g stroke="#FFF6EC">
+   <circle cx="200" cy="31" r="11.5"/>
+   <path d="M211.5 20 V50 Q211.5 59 202 59 Q195 59 194 53"/>
+   <path d="M238 41.1 A12.5 12.5 0 1 1 242.4 30.2"/><path d="M218 30 H242" stroke-width="7"/>
+   <path d="M252 43 V20 M252 30 Q252 19 261 19 Q270 19 270 30 V43"/>
+   <path d="M282 20 V43"/>
+   <path d="M308 41.1 A12.5 12.5 0 1 1 312.4 30.2"/><path d="M288 30 H312" stroke-width="7"/>
+  </g>
+ </g>
+ <path d="M8 28 Q16 25.5 25 24.5" fill="none" stroke="#FF8C42" stroke-width="7" stroke-linecap="round"/>
+ <path d="M16 16 Q23 8 32 7" fill="none" stroke="#FF8C42" stroke-width="4.5" stroke-linecap="round"/>
+ <path d="M32 7 Q39 0 47 2 Q45 10 37 11 Q32 11 32 7Z" fill="#FFB347"/>
+ <path d="M23 10 Q20 2 13 1 Q13 9 19 12 Q23 13 23 10Z" fill="#FF8C42"/>
+ <circle cx="80" cy="9" r="5.5" fill="#FFB347"/>
+ <circle cx="118" cy="13" r="1.9" fill="#FF8C42"/>
+ <path d="M282 2 L284.4 7.6 L290 10 L284.4 12.4 L282 18 L279.6 12.4 L274 10 L279.6 7.6Z" fill="#FFB347"/>
+</svg>

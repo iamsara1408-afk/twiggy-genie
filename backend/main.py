@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from agent import AgentSession, TwiggyGenieAgent
+from mcp_server import app as mcp_app, bind_embedded_app, mcp as mcp_instance
 from addresses import (
     AddressNotFoundError,
     InvalidAddressError,
@@ -67,7 +68,9 @@ from orders import (
 async def lifespan(_app: FastAPI):
     # Ensure Supabase PostgreSQL tables exist on startup (idempotent).
     init_db()
-    yield
+    # Run the embedded Streamable HTTP MCP session manager alongside FastAPI.
+    async with mcp_instance.session_manager.run():
+        yield
 
 
 # Initialize the FastAPI application with the API title.
@@ -84,19 +87,19 @@ _DEFAULT_CORS_ORIGINS = [
     "http://localhost:5500",
     "http://127.0.0.1:5500",
 ]
-_extra_cors_origins = [
+_extra_cors = [
     origin.strip().rstrip("/")
     for origin in os.getenv("CORS_ORIGINS", "").split(",")
     if origin.strip()
 ]
-_ALLOWED_ORIGINS = list(dict.fromkeys(_DEFAULT_CORS_ORIGINS + _extra_cors_origins))
-
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_ALLOWED_ORIGINS,
+    allow_origins=list(dict.fromkeys(_DEFAULT_CORS_ORIGINS + _extra_cors)),
+    allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Mcp-Session-Id"],
 )
 
 
@@ -533,7 +536,10 @@ async def chat_stream_endpoint(
 
     async def event_generator():
         try:
-            genie = TwiggyGenieAgent()
+            default_mcp_url = f"http://127.0.0.1:{os.getenv('PORT', '8000')}/mcp"
+            genie = TwiggyGenieAgent(
+                mcp_url=os.getenv("TWIGGY_MCP_URL") or default_mcp_url
+            )
         except RuntimeError as exc:
             yield _format_sse(
                 "error",
@@ -752,6 +758,12 @@ def cancel_existing_order(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except OrderAlreadyCancelledError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# Register the exact /mcp Streamable HTTP route directly (no trailing-slash 307 redirect).
+# External AI agents (ChatGPT, Claude, mcp-remote) connect to <backend-url>/mcp.
+bind_embedded_app(app)
+app.router.routes.extend(mcp_app.routes)
 
 
 # Serve the frontend web app at /app/ (same origin as the API, leaving GET / unchanged).

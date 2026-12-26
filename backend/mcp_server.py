@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 import httpx2
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 import uvicorn
 
 # Load .env from project root (if present) without overriding existing env vars.
@@ -24,12 +25,27 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
 
 # Base URL of the existing FastAPI commerce backend.
-API_BASE_URL = os.getenv("TWIGGY_API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+# Defaults to loopback on the active PORT (Render sets PORT automatically).
+_DEFAULT_PORT = os.getenv("PORT", "8000").strip() or "8000"
+API_BASE_URL = (
+    os.getenv("TWIGGY_API_BASE_URL") or f"http://127.0.0.1:{_DEFAULT_PORT}"
+).rstrip("/")
 REQUEST_TIMEOUT_SECONDS = float(os.getenv("TWIGGY_API_TIMEOUT", "15.0"))
 
-# Default to 0.0.0.0:$PORT when deployed on hosts like Render; keep 127.0.0.1:8001 locally.
+# Default to 0.0.0.0:$PORT when run standalone on hosts like Render; keep 127.0.0.1:8001 locally.
 MCP_HOST = os.getenv("TWIGGY_MCP_HOST") or ("0.0.0.0" if os.getenv("PORT") else "127.0.0.1")
 MCP_PORT = int(os.getenv("TWIGGY_MCP_PORT") or os.getenv("PORT") or "8001")
+
+# Optional in-process FastAPI ASGI app when mounted inside backend/main.py.
+# When set, MCP tool calls route directly through FastAPI via httpx2.ASGITransport
+# (same routing, auth, and validation — zero network hop or port mismatch).
+_EMBEDDED_ASGI_APP: Any = None
+
+
+def bind_embedded_app(fastapi_app: Any) -> None:
+    """Route MCP tool calls in-process through the mounted FastAPI ASGI app."""
+    global _EMBEDDED_ASGI_APP
+    _EMBEDDED_ASGI_APP = fastapi_app
 
 # Create the MCP server using the official mcp 2.x SDK (MCPServer).
 mcp = MCPServer(
@@ -114,11 +130,20 @@ async def _call_api(
     )
 
     try:
-        async with httpx2.AsyncClient(
-            base_url=API_BASE_URL,
-            timeout=REQUEST_TIMEOUT_SECONDS,
-            follow_redirects=False,
-        ) as client:
+        if _EMBEDDED_ASGI_APP is not None:
+            client_kwargs: dict[str, Any] = {
+                "transport": httpx2.ASGITransport(app=_EMBEDDED_ASGI_APP),
+                "base_url": "http://twiggy-internal",
+                "timeout": REQUEST_TIMEOUT_SECONDS,
+                "follow_redirects": False,
+            }
+        else:
+            client_kwargs = {
+                "base_url": API_BASE_URL,
+                "timeout": REQUEST_TIMEOUT_SECONDS,
+                "follow_redirects": False,
+            }
+        async with httpx2.AsyncClient(**client_kwargs) as client:
             response = await client.request(
                 method,
                 path,
@@ -365,12 +390,40 @@ async def cancel_order(order_id: str, ctx: Context) -> dict[str, Any]:
     return await _call_api("POST", f"/orders/{order_id}/cancel", token=token)
 
 
-# Streamable HTTP ASGI app (no stdio mode).
+def _build_transport_security() -> TransportSecuritySettings:
+    """Allow local development hosts and the deployed Render hostname."""
+    allowed_hosts = [
+        "127.0.0.1:*",
+        "localhost:*",
+        "[::1]:*",
+        "twiggy-genie-backend-service.onrender.com",
+        "twiggy-genie-backend-service.onrender.com:*",
+    ]
+    render_host = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
+    if render_host and render_host not in allowed_hosts:
+        allowed_hosts.append(render_host)
+    extra_hosts = os.getenv("TWIGGY_MCP_ALLOWED_HOSTS", "")
+    for item in extra_hosts.split(","):
+        host = item.strip()
+        if host and host not in allowed_hosts:
+            allowed_hosts.append(host)
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=allowed_hosts,
+        # External AI agents (ChatGPT, Claude, mcp-remote) send server-to-server HTTP
+        # requests without matching browser Origin headers; auth uses per-request Bearer JWTs.
+        validate_origin=False,
+    )
+
+
+# Streamable HTTP ASGI app (mounted directly into backend/main.py at /mcp,
+# and also runnable standalone via `python mcp_server.py`).
 # stateless_http=True guarantees every request is isolated and carries its own headers.
 app = mcp.streamable_http_app(
     streamable_http_path="/mcp",
     stateless_http=True,
     host=MCP_HOST,
+    transport_security=_build_transport_security(),
 )
 
 

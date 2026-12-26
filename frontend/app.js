@@ -3,6 +3,7 @@
 // Never exposes API keys, passwords, JWTs, or internal backend technology.
 
 const TOKEN_STORAGE_KEY = "twiggy_genie_access_token";
+const API_BASE_URL = "https://twiggy-genie-backend-service.onrender.com";
 
 // ---- Verified Local Dish & Category Photography ----
 const CUISINE_IMAGES = {

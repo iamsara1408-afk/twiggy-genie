@@ -10,16 +10,26 @@ globally, logged, or returned in tool outputs.
 """
 
 import os
+from pathlib import Path
 from typing import Any, Optional
 
+from dotenv import load_dotenv
 import httpx2
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 import uvicorn
 
+# Load .env from project root (if present) without overriding existing env vars.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env")
+
 # Base URL of the existing FastAPI commerce backend.
 API_BASE_URL = os.getenv("TWIGGY_API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
-REQUEST_TIMEOUT_SECONDS = 10.0
+REQUEST_TIMEOUT_SECONDS = float(os.getenv("TWIGGY_API_TIMEOUT", "15.0"))
+
+# Default to 0.0.0.0:$PORT when deployed on hosts like Render; keep 127.0.0.1:8001 locally.
+MCP_HOST = os.getenv("TWIGGY_MCP_HOST") or ("0.0.0.0" if os.getenv("PORT") else "127.0.0.1")
+MCP_PORT = int(os.getenv("TWIGGY_MCP_PORT") or os.getenv("PORT") or "8001")
 
 # Create the MCP server using the official mcp 2.x SDK (MCPServer).
 mcp = MCPServer(
@@ -360,10 +370,9 @@ async def cancel_order(order_id: str, ctx: Context) -> dict[str, Any]:
 app = mcp.streamable_http_app(
     streamable_http_path="/mcp",
     stateless_http=True,
+    host=MCP_HOST,
 )
 
 
 if __name__ == "__main__":
-    host = os.getenv("TWIGGY_MCP_HOST", "127.0.0.1")
-    port = int(os.getenv("TWIGGY_MCP_PORT", "8001"))
-    uvicorn.run(app, host=host, port=port, access_log=False)
+    uvicorn.run(app, host=MCP_HOST, port=MCP_PORT, access_log=False)

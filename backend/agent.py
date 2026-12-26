@@ -11,6 +11,7 @@ Security:
 - GEMINI_API_KEY is loaded from environment / local .env and never hardcoded.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 import json
 import os
@@ -34,6 +35,14 @@ DEFAULT_MCP_URL = "http://127.0.0.1:8001/mcp"
 HIGH_VALUE_ORDER_THRESHOLD = 2000  # Requires a second explicit confirmation above ₹2,000.
 MAX_TOOL_ROUNDS = 12
 MAX_ITEMS_FOR_LLM = 15
+# Bounded retry/backoff for temporary Gemini HTTP 429 rate limits (never unlimited).
+MAX_RATE_LIMIT_RETRIES = 3
+RETRY_BASE_DELAY_SECONDS = 1.0
+RETRY_MAX_WAIT_SECONDS = 15.0
+RETRY_FAIL_FAST_THRESHOLD_SECONDS = 30.0
+# Keep only recent conversation entries so old tool outputs don't bloat input tokens.
+# User preferences (city, diet, allergens, budget, spice) stay in session.preferences.
+MAX_HISTORY_MESSAGES = 12
 
 KNOWN_CITIES = {
     "bengaluru": "Bengaluru",
@@ -580,6 +589,148 @@ def _unwrap_exception(exc: BaseException) -> BaseException:
     return leaves[0] if leaves else exc
 
 
+def _is_rate_limit_error(exc: BaseException) -> bool:
+    """Return True if an exception indicates Gemini HTTP 429 / RESOURCE_EXHAUSTED."""
+    root = _unwrap_exception(exc)
+    code = getattr(root, "code", None) or getattr(root, "status_code", None)
+    if code == 429:
+        return True
+    lower = str(root).lower()
+    return (
+        "429" in lower
+        or "resource_exhausted" in lower
+        or "quota" in lower
+        or "rate limit" in lower
+    )
+
+
+def _extract_retry_after_seconds(exc: BaseException) -> Optional[float]:
+    """Extract Retry-After / retryDelay duration in seconds if present on an error."""
+    root = _unwrap_exception(exc)
+
+    # Check HTTP response headers (Retry-After) if exposed by the SDK exception.
+    response = getattr(root, "response", None)
+    headers = getattr(response, "headers", None) if response is not None else None
+    if headers:
+        for key, value in headers.items():
+            if str(key).lower() == "retry-after":
+                try:
+                    return max(0.0, float(str(value).strip()))
+                except ValueError:
+                    pass
+
+    # Check Google API error message patterns (e.g. "retry in 12.5s", "retryDelay": "42s", "167h42m").
+    text = str(root)
+    match_hms = re.search(
+        r"(?:reset(?:s)?\s+(?:after|in)\s+)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?",
+        text,
+        re.IGNORECASE,
+    )
+    if match_hms and any(match_hms.groups()):
+        hours = float(match_hms.group(1) or 0)
+        minutes = float(match_hms.group(2) or 0)
+        seconds = float(match_hms.group(3) or 0)
+        return hours * 3600 + minutes * 60 + seconds
+
+    match_sec = re.search(
+        r"(?:retry\s+(?:in|after)\s+|retrydelay['\"]?\s*[:=]\s*['\"]?)(\d+(?:\.\d+)?)\s*s",
+        text,
+        re.IGNORECASE,
+    )
+    if match_sec:
+        try:
+            return max(0.0, float(match_sec.group(1)))
+        except ValueError:
+            pass
+
+    return None
+
+
+def _is_daily_quota_error(exc: BaseException) -> bool:
+    """Return True if the error indicates a daily/per-day quota rather than a per-minute limit."""
+    lower = str(_unwrap_exception(exc)).lower()
+    return any(
+        marker in lower
+        for marker in (
+            "perday",
+            "per day",
+            "daily quota",
+            "quota_per_day",
+            "exceeded your current quota",
+        )
+    )
+
+
+def _format_wait_duration(seconds: float) -> str:
+    """Format seconds into a short, readable duration string."""
+    total = max(1, int(round(seconds)))
+    if total >= 3600:
+        h, rem = divmod(total, 3600)
+        m = rem // 60
+        return f"{h}h {m}m" if m else f"{h}h"
+    if total >= 60:
+        m, s = divmod(total, 60)
+        return f"{m}m {s}s" if s else f"{m}m"
+    return f"{total}s"
+
+
+async def _call_gemini_with_retry(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Call a Gemini SDK function with bounded exponential backoff on temporary 429s."""
+    for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+        try:
+            return await asyncio.to_thread(fn, *args, **kwargs)
+        except Exception as exc:
+            if not _is_rate_limit_error(exc):
+                raise
+            if attempt >= MAX_RATE_LIMIT_RETRIES or _is_daily_quota_error(exc):
+                raise
+            retry_after = _extract_retry_after_seconds(exc)
+            if retry_after is not None and retry_after > RETRY_FAIL_FAST_THRESHOLD_SECONDS:
+                # Long quota reset (minutes/hours/days) — fail fast instead of stalling.
+                raise
+            delay = (
+                min(retry_after, RETRY_MAX_WAIT_SECONDS)
+                if retry_after is not None
+                else min(RETRY_BASE_DELAY_SECONDS * (2**attempt), RETRY_MAX_WAIT_SECONDS)
+            )
+            await asyncio.sleep(delay)
+
+
+def _build_trimmed_contents(
+    history: list[types.Content],
+    max_messages: int = MAX_HISTORY_MESSAGES,
+) -> list[types.Content]:
+    """Return a token-lean slice of conversation history starting on a plain user turn.
+
+    Avoids resending stale/large tool outputs from older turns while preserving
+    valid (function_call -> function_response) turn pairs.
+    """
+    if len(history) <= max_messages:
+        return list(history)
+
+    start = len(history) - max_messages
+    # Advance to the first plain user text message so we never orphan a function_response.
+    while start < len(history):
+        msg = history[start]
+        parts = getattr(msg, "parts", None) or []
+        has_fn_resp = any(getattr(p, "function_response", None) is not None for p in parts)
+        if getattr(msg, "role", None) == "user" and not has_fn_resp:
+            break
+        start += 1
+
+    if start >= len(history):
+        return list(history[-2:])
+    return list(history[start:])
+
+
+def _extract_response_text(response: Any) -> str:
+    """Safely extract visible text from a Gemini response object."""
+    try:
+        return getattr(response, "text", None) or ""
+    except Exception:
+        return ""
+
+
 def _classify_agent_error(
     exc: Exception,
     user_token: Optional[str] = None,
@@ -588,7 +739,6 @@ def _classify_agent_error(
     root = _unwrap_exception(exc)
     raw = _scrub_secrets(str(root), user_token, api_key)
     lower = raw.lower()
-
     if isinstance(root, httpx2.HTTPStatusError):
         status = root.response.status_code
         body_snippet = ""
@@ -629,16 +779,28 @@ def _classify_agent_error(
             f"Gemini API rejected the configured GEMINI_API_KEY{detail}. Please check your environment configuration.",
         )
 
-    if (
-        bool(re.search(r"\b429\b", lower))
-        or "resource_exhausted" in lower
-        or "quota" in lower
-        or "rate limit" in lower
-    ):
+    if _is_rate_limit_error(root):
+        retry_after = _extract_retry_after_seconds(root)
+        if _is_daily_quota_error(root):
+            wait_hint = (
+                f" Estimated reset in ~{_format_wait_duration(retry_after)}."
+                if retry_after is not None
+                else " Free-tier daily Gemini quotas reset daily at midnight Pacific Time (PT, ~12:30 PM / 1:30 PM IST)."
+            )
+            return (
+                "quota_exceeded",
+                "Gemini API daily quota reached (HTTP 429 / RESOURCE_EXHAUSTED)."
+                f"{wait_hint} Please try again later or enable billing in Google AI Studio.",
+            )
+        wait_hint = (
+            f" Please wait about {_format_wait_duration(retry_after)} and try again."
+            if retry_after is not None
+            else " Please wait a minute and try again."
+        )
         return (
-            "quota_error",
-            "Gemini API quota exceeded (HTTP 429 / RESOURCE_EXHAUSTED). "
-            "Please wait a moment and try again, or check your Gemini API billing and quota.",
+            "quota_exceeded",
+            "Gemini API rate limit reached (HTTP 429 / RESOURCE_EXHAUSTED)."
+            f"{wait_hint}",
         )
 
     if (
@@ -781,9 +943,11 @@ class TwiggyGenieAgent:
 
                     final_reply = ""
                     for _ in range(MAX_TOOL_ROUNDS):
-                        response = self._client.models.generate_content(
+                        trimmed_contents = _build_trimmed_contents(session.history)
+                        response = await _call_gemini_with_retry(
+                            self._client.models.generate_content,
                             model=self.model,
-                            contents=session.history,
+                            contents=trimmed_contents,
                             config=config,
                         )
 
@@ -902,16 +1066,16 @@ class TwiggyGenieAgent:
                         # Force one tool-free synthesis turn so Genie summarizes already-fetched results.
                         try:
                             synth_cfg = types.GenerateContentConfig(
-                                system_instruction=system_prompt
+                                system_instruction=SYSTEM_INSTRUCTION
                                 + "\n\nDo not call any more tools. Summarize the results you already gathered clearly and concisely for the user."
                             )
-                            synth_resp = await asyncio.to_thread(
+                            synth_resp = await _call_gemini_with_retry(
                                 self._client.models.generate_content,
                                 model=self.model,
-                                contents=session.history,
+                                contents=_build_trimmed_contents(session.history),
                                 config=synth_cfg,
                             )
-                            final_reply = _extract_text(synth_resp).strip()
+                            final_reply = _extract_response_text(synth_resp).strip()
                         except Exception:
                             final_reply = ""
                         if not final_reply:
@@ -989,9 +1153,11 @@ class TwiggyGenieAgent:
 
                         final_reply_parts: list[str] = []
                         for _ in range(MAX_TOOL_ROUNDS):
-                            stream = self._client.models.generate_content_stream(
+                            trimmed_contents = _build_trimmed_contents(session.history)
+                            stream = await _call_gemini_with_retry(
+                                self._client.models.generate_content_stream,
                                 model=self.model,
-                                contents=session.history,
+                                contents=trimmed_contents,
                                 config=config,
                             )
 
@@ -1186,16 +1352,16 @@ class TwiggyGenieAgent:
                             msg = ""
                             try:
                                 synth_cfg = types.GenerateContentConfig(
-                                    system_instruction=system_prompt
+                                    system_instruction=SYSTEM_INSTRUCTION
                                     + "\n\nDo not call any more tools. Summarize the results you already gathered clearly and concisely for the user."
                                 )
-                                synth_resp = await asyncio.to_thread(
+                                synth_resp = await _call_gemini_with_retry(
                                     self._client.models.generate_content,
                                     model=self.model,
-                                    contents=session.history,
+                                    contents=_build_trimmed_contents(session.history),
                                     config=synth_cfg,
                                 )
-                                msg = _extract_text(synth_resp).strip()
+                                msg = _extract_response_text(synth_resp).strip()
                             except Exception:
                                 msg = ""
                             if not msg:

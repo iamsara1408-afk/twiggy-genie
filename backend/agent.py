@@ -32,6 +32,7 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_MCP_URL = "http://127.0.0.1:8001/mcp"
+RENDER_DEFAULT_MCP_URL = "https://twiggy-genie-mcp-kngs.onrender.com/mcp"
 HIGH_VALUE_ORDER_THRESHOLD = 2000  # Requires a second explicit confirmation above ₹2,000.
 MAX_TOOL_ROUNDS = 12
 MAX_ITEMS_FOR_LLM = 15
@@ -43,6 +44,30 @@ RETRY_FAIL_FAST_THRESHOLD_SECONDS = 30.0
 # Keep only recent conversation entries so old tool outputs don't bloat input tokens.
 # User preferences (city, diet, allergens, budget, spice) stay in session.preferences.
 MAX_HISTORY_MESSAGES = 12
+
+
+def resolve_default_mcp_url() -> str:
+    """Resolve the remote Streamable HTTP MCP endpoint from env or runtime."""
+    configured = os.getenv("TWIGGY_MCP_URL", "").strip().rstrip("/")
+    if configured:
+        return configured
+    if os.getenv("RENDER") or os.getenv("RENDER_EXTERNAL_HOSTNAME"):
+        return RENDER_DEFAULT_MCP_URL
+    return DEFAULT_MCP_URL
+
+
+def _build_mcp_timeout() -> httpx2.Timeout:
+    """Return MCP Streamable HTTP timeouts safe for Render cold starts and SSE."""
+    raw = os.getenv("TWIGGY_MCP_TIMEOUT", "").strip()
+    if raw:
+        try:
+            read_timeout = max(10.0, float(raw))
+        except ValueError:
+            read_timeout = 180.0
+    else:
+        read_timeout = 180.0
+    connect_timeout = min(max(30.0, read_timeout), 60.0)
+    return httpx2.Timeout(30.0, connect=connect_timeout, read=read_timeout)
 
 KNOWN_CITIES = {
     "bengaluru": "Bengaluru",
@@ -291,7 +316,9 @@ def is_explicit_confirmation(message: str) -> bool:
     )
 
 
-def _clean_json_schema_for_gemini(schema: dict[str, Any]) -> dict[str, Any]:
+def _clean_json_schema_for_gemini(
+    schema: dict[str, Any], *, _is_root: bool = True
+) -> dict[str, Any]:
     """Convert an MCP JSON Schema into a Gemini-compatible parameters_json_schema."""
     cleaned: dict[str, Any] = {}
     for key, value in schema.items():
@@ -299,7 +326,7 @@ def _clean_json_schema_for_gemini(schema: dict[str, Any]) -> dict[str, Any]:
             continue
         if key == "properties" and isinstance(value, dict):
             cleaned[key] = {
-                prop_name: _clean_json_schema_for_gemini(prop_schema)
+                prop_name: _clean_json_schema_for_gemini(prop_schema, _is_root=False)
                 if isinstance(prop_schema, dict)
                 else prop_schema
                 for prop_name, prop_schema in value.items()
@@ -307,14 +334,16 @@ def _clean_json_schema_for_gemini(schema: dict[str, Any]) -> dict[str, Any]:
         elif key == "anyOf" and isinstance(value, list):
             # Gemini handles Optional fields cleanly without empty titles.
             cleaned[key] = [
-                _clean_json_schema_for_gemini(item) if isinstance(item, dict) else item
+                _clean_json_schema_for_gemini(item, _is_root=False)
+                if isinstance(item, dict)
+                else item
                 for item in value
             ]
         elif isinstance(value, dict):
-            cleaned[key] = _clean_json_schema_for_gemini(value)
+            cleaned[key] = _clean_json_schema_for_gemini(value, _is_root=False)
         else:
             cleaned[key] = value
-    if "type" not in cleaned:
+    if _is_root and "type" not in cleaned:
         cleaned["type"] = "object"
     return cleaned
 
@@ -728,6 +757,22 @@ def _classify_agent_error(
     root = _unwrap_exception(exc)
     raw = _scrub_secrets(str(root), user_token, api_key)
     lower = raw.lower()
+    if isinstance(root, httpx2.TimeoutException) or "timed out" in lower:
+        return (
+            "mcp_timeout",
+            "The Twiggy Genie MCP server timed out while responding. It may be waking up — please try again in a few seconds.",
+        )
+    if (
+        isinstance(root, httpx2.HTTPError)
+        or "connection refused" in lower
+        or "failed to connect" in lower
+        or "connecterror" in lower
+        or ("mcp" in lower and "gemini" not in lower)
+    ):
+        return (
+            "mcp_error",
+            "Unable to reach the Twiggy Genie MCP server. Please check TWIGGY_MCP_URL and ensure the MCP service is running.",
+        )
     if _is_rate_limit_error(root):
         retry_after = _extract_retry_after_seconds(root)
         if _is_daily_quota_error(root):
@@ -751,30 +796,53 @@ def _classify_agent_error(
             "Gemini API rate limit reached (HTTP 429 / RESOURCE_EXHAUSTED)."
             f"{wait_hint}",
         )
-    if "api_key_invalid" in lower or "invalid api key" in lower or "401" in lower:
+    if (
+        "api_key_invalid" in lower
+        or "api key not valid" in lower
+        or "invalid api key" in lower
+        or ("unauthenticated" in lower and "gemini" in lower)
+        or (getattr(root, "code", None) == 401 and "genai" in type(root).__module__)
+    ):
         return (
             "gemini_auth_error",
-            "Gemini API rejected the configured GEMINI_API_KEY. Please check your local .env file.",
+            "Gemini API rejected the configured GEMINI_API_KEY. Please check GEMINI_API_KEY in your environment (.env or Render).",
+        )
+    if (
+        "not_found" in lower
+        or "is not found" in lower
+        or getattr(root, "code", None) == 404
+    ):
+        return (
+            "gemini_model_error",
+            "The configured Gemini model was not found or is unavailable for this API key. Check GEMINI_MODEL in your environment.",
+        )
+    if "invalid_argument" in lower or getattr(root, "code", None) == 400:
+        return (
+            "gemini_request_error",
+            f"Gemini rejected the request: {raw[:220]}",
         )
     if "getaddrinfo" in lower or "name or service not known" in lower:
         return (
             "network_error",
             "Unable to reach the Gemini API (network/DNS error). Check your internet connection.",
         )
-    if (
-        "connect" in lower
-        or "refused" in lower
-        or "mcp" in lower
-        or isinstance(root, httpx2.HTTPError)
-    ):
-        return (
-            "mcp_error",
-            "Unable to reach the Twiggy Genie MCP server. Make sure mcp_server.py is running.",
-        )
     return (
         "agent_error",
         f"Assistant error: {raw[:240]}" if raw else "An unexpected assistant error occurred.",
     )
+
+
+_STREAM_END = object()
+
+
+async def _iter_sync_stream_async(stream: Any) -> AsyncIterator[Any]:
+    """Iterate a synchronous Gemini stream without blocking the asyncio event loop."""
+    iterator = iter(stream)
+    while True:
+        chunk = await asyncio.to_thread(next, iterator, _STREAM_END)
+        if chunk is _STREAM_END:
+            break
+        yield chunk
 
 
 def _merge_streamed_model_parts(chunks: list[Any]) -> tuple[list[types.Part], list[Any]]:
@@ -785,8 +853,14 @@ def _merge_streamed_model_parts(chunks: list[Any]) -> tuple[list[types.Part], li
         cands = getattr(chunk, "candidates", None) or []
         if cands and getattr(cands[0], "content", None) is not None:
             for part in getattr(cands[0].content, "parts", None) or []:
-                merged_parts.append(part)
                 fc = getattr(part, "function_call", None)
+                text = getattr(part, "text", None)
+                thought = getattr(part, "thought", None)
+                sig = getattr(part, "thought_signature", None)
+                # Drop empty text-only parts that Gemini 3.x rejects in history.
+                if fc is None and not text and not thought and not sig:
+                    continue
+                merged_parts.append(part)
                 if fc is not None:
                     function_calls.append(fc)
     return merged_parts, function_calls
@@ -805,12 +879,12 @@ class TwiggyGenieAgent:
         resolved_key = api_key or os.getenv("GEMINI_API_KEY", "").strip()
         if not resolved_key or resolved_key == "your_gemini_api_key_here":
             raise RuntimeError(
-                "GEMINI_API_KEY is not configured. Copy .env.example to .env and set "
-                "your real Gemini API key."
+                "GEMINI_API_KEY is not configured. Set GEMINI_API_KEY in your environment "
+                "(.env locally or Render Environment Variables)."
             )
         self._api_key = resolved_key
         self.model = (model or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip()
-        self.mcp_url = (mcp_url or os.getenv("TWIGGY_MCP_URL") or DEFAULT_MCP_URL).strip()
+        self.mcp_url = (mcp_url or resolve_default_mcp_url()).strip().rstrip("/")
         self._client = genai.Client(api_key=self._api_key)
 
     def list_available_models(self) -> list[dict[str, Any]]:
@@ -857,7 +931,9 @@ class TwiggyGenieAgent:
         # Token lives ONLY in this local httpx2 client header for this turn.
         headers = {"Authorization": f"Bearer {user_token.strip()}"}
 
-        async with httpx2.AsyncClient(headers=headers, timeout=20.0) as http_client:
+        async with httpx2.AsyncClient(
+            headers=headers, timeout=_build_mcp_timeout()
+        ) as http_client:
             async with streamable_http_client(
                 self.mcp_url,
                 http_client=http_client,
@@ -1067,7 +1143,9 @@ class TwiggyGenieAgent:
         headers = {"Authorization": f"Bearer {user_token.strip()}"}
 
         try:
-            async with httpx2.AsyncClient(headers=headers, timeout=20.0) as http_client:
+            async with httpx2.AsyncClient(
+                headers=headers, timeout=_build_mcp_timeout()
+            ) as http_client:
                 async with streamable_http_client(
                     self.mcp_url,
                     http_client=http_client,
@@ -1099,7 +1177,7 @@ class TwiggyGenieAgent:
 
                             chunks: list[Any] = []
                             round_text_parts: list[str] = []
-                            for chunk in stream:
+                            async for chunk in _iter_sync_stream_async(stream):
                                 chunks.append(chunk)
                                 cands = getattr(chunk, "candidates", None) or []
                                 if cands and getattr(cands[0], "content", None) is not None:

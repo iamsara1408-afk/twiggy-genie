@@ -1759,6 +1759,7 @@ async function handleChatSubmit(e) {
   };
   const bubble = appendChatBubble("assistant", "Genie is thinking…", "typing-indicator");
   let streamed = "";
+  let streamFinished = false;
   try {
     let res;
     try {
@@ -1790,7 +1791,12 @@ async function handleChatSubmit(e) {
         setChip(payload.tool, `✦ ${toolLabel(payload.tool)}…`, "running");
       } else if (ev === "tool_result") {
         if (payload.blocked_by_guard) setChip(payload.tool, `🛡 Guardrail: ${payload.result_summary || "blocked to protect your diet / allergen / budget rules"}`, "blocked");
-        else if (payload.is_error) setChip(payload.tool, `⚠ ${toolLabel(payload.tool)} hit a snag`, "failed");
+        else if (payload.is_error) {
+          setChip(payload.tool, `⚠ ${toolLabel(payload.tool)} hit a snag`, "failed");
+          if (payload.result_summary && chipByTool[payload.tool]) {
+            chipByTool[payload.tool].title = String(payload.result_summary);
+          }
+        }
         else setChip(payload.tool, `✓ ${toolLabel(payload.tool)}`, "done");
         if (!payload.is_error) {
           if (["add_to_cart", "update_cart_item", "remove_from_cart", "clear_cart"].includes(payload.tool)) refreshCart();
@@ -1802,13 +1808,20 @@ async function handleChatSubmit(e) {
         bubble.classList.add("streaming");
         streamed += payload.text || ""; bubble.textContent = streamed; $("chat-messages").scrollTop = $("chat-messages").scrollHeight;
       } else if (ev === "error") {
-        bubble.classList.remove("streaming");
+        streamFinished = true;
+        bubble.classList.remove("typing-indicator", "streaming");
         bubble.className = "chat-bubble chat-error";
         const rawMsg = String(payload.message || "");
-        bubble.textContent = /api[_ ]?key|\.env|configured|traceback|exception/i.test(rawMsg)
-          ? "Genie is resting right now — chat is not switched on in this deployment yet. Explore Restaurant and Search still work when the backend is running."
-          : (rawMsg || "Unable to respond right now.");
+        const errCode = String(payload.code || "");
+        if (errCode === "config_error" || errCode === "gemini_auth_error") {
+          bubble.textContent = "Genie AI is unavailable because the server's AI API key is missing or invalid.";
+        } else if (/traceback|exception/i.test(rawMsg)) {
+          bubble.textContent = "Genie hit an unexpected error while replying. Please try again.";
+        } else {
+          bubble.textContent = rawMsg || "Unable to respond right now.";
+        }
       } else if (ev === "done") {
+        streamFinished = true;
         bubble.classList.remove("typing-indicator", "streaming");
         if (!streamed && payload.reply) bubble.textContent = payload.reply;
         if (!bubble.textContent.trim()) bubble.textContent = "Done ✦ Anything else you are craving?";
@@ -1823,7 +1836,15 @@ async function handleChatSubmit(e) {
       parts.forEach((p) => p.trim() && handle(p));
     }
     if (buf.trim()) handle(buf);
+    if (!streamFinished) {
+      bubble.classList.remove("typing-indicator", "streaming");
+      if (!streamed) {
+        bubble.className = "chat-bubble chat-error";
+        bubble.textContent = "Connection to Genie ended before a reply finished. Please try again.";
+      }
+    }
   } catch (err) {
+    bubble.classList.remove("typing-indicator", "streaming");
     bubble.className = "chat-bubble chat-error";
     bubble.textContent = (err && err.offline) || backendOnline === false
       ? "Genie is resting right now — chat needs the Twiggy backend running. Start the backend and ask again."

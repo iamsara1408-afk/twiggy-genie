@@ -30,7 +30,7 @@ _DEFAULT_PORT = os.getenv("PORT", "8000").strip() or "8000"
 API_BASE_URL = (
     os.getenv("TWIGGY_API_BASE_URL") or f"http://127.0.0.1:{_DEFAULT_PORT}"
 ).rstrip("/")
-REQUEST_TIMEOUT_SECONDS = float(os.getenv("TWIGGY_API_TIMEOUT", "15.0"))
+REQUEST_TIMEOUT_SECONDS = float(os.getenv("TWIGGY_API_TIMEOUT", "30.0"))
 
 # Default to 0.0.0.0:$PORT when run standalone on hosts like Render; keep 127.0.0.1:8001 locally.
 MCP_HOST = os.getenv("TWIGGY_MCP_HOST") or ("0.0.0.0" if os.getenv("PORT") else "127.0.0.1")
@@ -151,6 +151,10 @@ async def _call_api(
                 json=json_body,
                 headers=headers,
             )
+    except httpx2.TimeoutException:
+        raise ToolError(
+            "The Twiggy Genie backend API timed out while responding. It may be waking up — please retry."
+        ) from None
     except httpx2.HTTPError:
         raise ToolError(
             "Unable to reach the Twiggy Genie backend API. Ensure it is running."
@@ -391,11 +395,13 @@ async def cancel_order(order_id: str, ctx: Context) -> dict[str, Any]:
 
 
 def _build_transport_security() -> TransportSecuritySettings:
-    """Allow local development hosts and the deployed Render hostname."""
+    """Allow local development hosts and the deployed Render hostnames."""
     allowed_hosts = [
         "127.0.0.1:*",
         "localhost:*",
         "[::1]:*",
+        "twiggy-genie-mcp-kngs.onrender.com",
+        "twiggy-genie-mcp-kngs.onrender.com:*",
         "twiggy-genie-backend-service.onrender.com",
         "twiggy-genie-backend-service.onrender.com:*",
     ]

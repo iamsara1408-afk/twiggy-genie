@@ -3,7 +3,15 @@
 // Never exposes API keys, passwords, JWTs, or internal backend technology.
 
 const TOKEN_STORAGE_KEY = "twiggy_genie_access_token";
-const API_BASE_URL = "https://twiggy-genie-backend-service.onrender.com";
+const API_BASE_URL = window.location.pathname.startsWith("/app")
+  ? window.location.origin
+  : "https://twiggy-genie-backend-service.onrender.com";
+
+function apiUrl(path) {
+  if (/^https?:\/\//i.test(path)) return path;
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  return `${API_BASE_URL.replace(/\/+$/, "")}${normalized}`;
+}
 
 // ---- Verified Local Dish & Category Photography ----
 const CUISINE_IMAGES = {
@@ -459,7 +467,7 @@ async function apiRequest(path, opts = {}) {
   if (opts.auth && getToken()) headers["Authorization"] = `Bearer ${getToken()}`;
   let res;
   try {
-    res = await fetch(path, {
+    res = await fetch(apiUrl(path), {
       method: opts.method || "GET",
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -1757,7 +1765,7 @@ async function handleChatSubmit(e) {
   try {
     let res;
     try {
-      res = await fetch("/chat/stream", {
+      res = await fetch(apiUrl("/chat/stream"), {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream", Authorization: `Bearer ${getToken()}` },
         body: JSON.stringify({ message }),

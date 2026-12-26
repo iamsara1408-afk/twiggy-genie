@@ -1,9 +1,11 @@
 from contextlib import asynccontextmanager
 import json
+import os
 from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
@@ -71,6 +73,31 @@ async def lifespan(_app: FastAPI):
 # Initialize the FastAPI application with the API title.
 # This title appears in the automatic interactive docs at /docs and /redoc.
 app = FastAPI(title="Twiggy Genie API", lifespan=lifespan)
+
+# Allow the deployed Render Static Site frontend and local development origins.
+_DEFAULT_CORS_ORIGINS = [
+    "https://twiggy-genie-frontend-service.onrender.com",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5500",
+    "http://127.0.0.1:5500",
+]
+_extra_cors_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
+_ALLOWED_ORIGINS = list(dict.fromkeys(_DEFAULT_CORS_ORIGINS + _extra_cors_origins))
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_ALLOWED_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 # GET / — Root welcome endpoint.

@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+python-dotenv
+google-genai
+mcp
+httpx2
+SQLAlchemy
+psycopg[binary]

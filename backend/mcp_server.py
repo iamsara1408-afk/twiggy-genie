@@ -9,6 +9,7 @@ and forwards it only for that single FastAPI request. Tokens are never stored
 globally, logged, or returned in tool outputs.
 """
 
+import math
 import os
 from pathlib import Path
 from typing import Any, Optional
@@ -95,18 +96,46 @@ def _extract_bearer_token(ctx: Context) -> str:
     return parts[1].strip()
 
 
+def _clamp_int(
+    value: Optional[int], low: int, high: Optional[int] = None
+) -> Optional[int]:
+    """Clamp an optional integer query argument into the backend's valid range."""
+    if value is None or isinstance(value, bool):
+        return None
+    clamped = max(low, int(value))
+    if high is not None:
+        clamped = min(high, clamped)
+    return clamped
+
+
+def _clamp_float(value: Optional[float], low: float, high: float) -> Optional[float]:
+    """Clamp an optional float query argument into the backend's valid range."""
+    if value is None or isinstance(value, bool):
+        return None
+    number = float(value)
+    if not math.isfinite(number):
+        return None
+    return max(low, min(high, number))
+
+
 def _extract_error_detail(response: httpx2.Response, token: Optional[str]) -> str:
-    """Return a safe, concise error message from a FastAPI error response."""
+    """Return a safe, concise error message from a FastAPI or proxy error response."""
     try:
         body = response.json()
-        if isinstance(body, dict) and "detail" in body:
-            detail = body["detail"]
-            if isinstance(detail, str):
-                return _scrub_sensitive(detail, token)
-            # Pydantic validation errors come as a list of dicts.
-            return _scrub_sensitive(str(detail), token)
+        if isinstance(body, dict):
+            for key in ("detail", "error", "message"):
+                if key in body and body[key] is not None:
+                    detail = body[key]
+                    if isinstance(detail, str):
+                        return _scrub_sensitive(detail, token)
+                    return _scrub_sensitive(str(detail), token)
     except ValueError:
         pass
+
+    text = (response.text or "").strip()
+    if text:
+        snippet = " ".join(text.split())[:240]
+        return _scrub_sensitive(snippet, token)
     return f"Request failed with HTTP {response.status_code}."
 
 
@@ -119,15 +148,12 @@ async def _call_api(
     token: Optional[str] = None,
 ) -> Any:
     """Make a single HTTP request to the FastAPI backend with no shared user state."""
-    headers: dict[str, str] = {}
-    if token is not None:
-        headers["Authorization"] = f"Bearer {token}"
-
-    clean_params = (
-        {key: value for key, value in params.items() if value is not None}
-        if params
-        else None
+    cleaned_params = (
+        {k: v for k, v in params.items() if v is not None} if params else None
     )
+    headers: dict[str, str] = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
 
     try:
         if _EMBEDDED_ASGI_APP is not None:
@@ -147,20 +173,33 @@ async def _call_api(
             response = await client.request(
                 method,
                 path,
-                params=clean_params,
+                params=cleaned_params,
                 json=json_body,
                 headers=headers,
             )
-    except httpx2.HTTPError:
+    except httpx2.HTTPError as exc:
+        detail = _scrub_sensitive(str(exc), token)
+        suffix = (
+            f" ({type(exc).__name__}: {detail[:240]})"
+            if detail
+            else f" ({type(exc).__name__})"
+        )
         raise ToolError(
-            "Unable to reach the Twiggy Genie backend API. Ensure it is running."
+            f"Unable to reach the Twiggy Genie backend API at {API_BASE_URL}{suffix}."
         ) from None
 
     if response.status_code >= 400:
         detail = _extract_error_detail(response, token)
         raise ToolError(f"HTTP {response.status_code}: {detail}")
 
-    return response.json()
+    try:
+        return response.json()
+    except ValueError:
+        snippet = _scrub_sensitive(" ".join((response.text or "").split())[:240], token)
+        raise ToolError(
+            f"Unexpected non-JSON response (HTTP {response.status_code}) from {path}"
+            + (f": {snippet}" if snippet else ".")
+        ) from None
 
 
 # ---------------------------------------------------------------------------
@@ -183,9 +222,9 @@ async def search_restaurants(
         params={
             "q": q,
             "cuisine": cuisine,
-            "min_price_band": min_price_band,
-            "max_price_band": max_price_band,
-            "min_rating": min_rating,
+            "min_price_band": _clamp_int(min_price_band, 1, 4),
+            "max_price_band": _clamp_int(max_price_band, 1, 4),
+            "min_rating": _clamp_float(min_rating, 0.0, 5.0),
         },
     )
     return [_strip_restaurant_description(item) for item in data]
@@ -230,9 +269,9 @@ async def search_dishes(
         params={
             "q": q,
             "cuisine": cuisine,
-            "min_price": min_price,
-            "max_price": max_price,
-            "min_rating": min_rating,
+            "min_price": _clamp_int(min_price, 0),
+            "max_price": _clamp_int(max_price, 0),
+            "min_rating": _clamp_float(min_rating, 0.0, 5.0),
             "veg_type": veg_type,
         },
     )
@@ -253,8 +292,8 @@ async def get_recommendations(
         params={
             "cuisine": cuisine,
             "veg_type": veg_type,
-            "max_price": max_price,
-            "min_rating": min_rating,
+            "max_price": _clamp_int(max_price, 0),
+            "min_rating": _clamp_float(min_rating, 0.0, 5.0),
             "city": city,
         },
     )

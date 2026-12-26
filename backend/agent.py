@@ -570,12 +570,23 @@ async def _check_guardrails_before_call(
     return None
 
 
+def _flatten_exceptions(exc: BaseException) -> list[BaseException]:
+    """Flatten nested ExceptionGroup/TaskGroup wrappers into leaf exceptions."""
+    if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        leaves: list[BaseException] = []
+        for sub in exc.exceptions:
+            leaves.extend(_flatten_exceptions(sub))
+        return leaves
+    return [exc]
+
+
 def _unwrap_exception(exc: BaseException) -> BaseException:
     """Unwrap nested ExceptionGroup/TaskGroup wrappers to expose the root cause."""
-    current = exc
-    while isinstance(current, BaseExceptionGroup) and current.exceptions:
-        current = current.exceptions[0]
-    return current
+    leaves = _flatten_exceptions(exc)
+    for leaf in leaves:
+        if isinstance(leaf, httpx2.HTTPStatusError):
+            return leaf
+    return leaves[0] if leaves else exc
 
 
 def _is_rate_limit_error(exc: BaseException) -> bool:
@@ -721,12 +732,53 @@ def _extract_response_text(response: Any) -> str:
 
 
 def _classify_agent_error(
-    exc: BaseException, user_token: Optional[str] = None, api_key: Optional[str] = None
+    exc: Exception,
+    user_token: Optional[str] = None,
+    api_key: Optional[str] = None,
 ) -> tuple[str, str]:
-    """Convert raw Gemini/MCP exceptions into safe, user-friendly (code, message)."""
     root = _unwrap_exception(exc)
     raw = _scrub_secrets(str(root), user_token, api_key)
     lower = raw.lower()
+    if isinstance(root, httpx2.HTTPStatusError):
+        status = root.response.status_code
+        body_snippet = ""
+        try:
+            text = (root.response.text or "").strip()
+            if text:
+                body_snippet = _scrub_secrets(" ".join(text.split())[:240], user_token, api_key)
+        except Exception:
+            body_snippet = ""
+        detail = f": {body_snippet}" if body_snippet else (f": {raw[:240]}" if raw else "")
+        if status in (401, 403):
+            return (
+                "mcp_auth_error",
+                f"Twiggy Genie MCP server rejected the request (HTTP {status}){detail}",
+            )
+        return (
+            "mcp_http_error",
+            f"Twiggy Genie MCP server returned HTTP {status}{detail}",
+        )
+
+    is_gemini_auth = (
+        "api_key_invalid" in lower
+        or "invalid api key" in lower
+        or "api key not valid" in lower
+        or (
+            "unauthenticated" in lower
+            and ("gemini" in lower or "generativelanguage" in lower or "google" in lower)
+        )
+        or (
+            bool(re.search(r"\b401\b", lower))
+            and ("gemini" in lower or "generativelanguage" in lower or "api key" in lower)
+        )
+    )
+    if is_gemini_auth:
+        detail = f" ({raw[:240]})" if raw else ""
+        return (
+            "gemini_auth_error",
+            f"Gemini API rejected the configured GEMINI_API_KEY{detail}. Please check your environment configuration.",
+        )
+
     if _is_rate_limit_error(root):
         retry_after = _extract_retry_after_seconds(root)
         if _is_daily_quota_error(root):
@@ -750,26 +802,39 @@ def _classify_agent_error(
             "Gemini API rate limit reached (HTTP 429 / RESOURCE_EXHAUSTED)."
             f"{wait_hint}",
         )
-    if "api_key_invalid" in lower or "invalid api key" in lower or "401" in lower:
+
+    if (
+        bool(re.search(r"\b(?:401|403)\b", lower))
+        or "unauthorized" in lower
+        or "forbidden" in lower
+        or "permission_denied" in lower
+    ):
+        detail = f": {raw[:240]}" if raw else ""
         return (
-            "gemini_auth_error",
-            "Gemini API rejected the configured GEMINI_API_KEY. Please check your local .env file.",
+            "auth_error",
+            f"Authentication/authorization error{detail}",
         )
+
     if "getaddrinfo" in lower or "name or service not known" in lower:
+        detail = f" ({raw[:240]})" if raw else ""
         return (
             "network_error",
-            "Unable to reach the Gemini API (network/DNS error). Check your internet connection.",
+            f"Unable to reach remote API (network/DNS error){detail}. Check your network connection and configured URLs.",
         )
+
     if (
         "connect" in lower
         or "refused" in lower
         or "mcp" in lower
         or isinstance(root, httpx2.HTTPError)
     ):
+        err_type = type(root).__name__
+        detail = f" ({err_type}: {raw[:240]})" if raw else f" ({err_type})"
         return (
             "mcp_error",
-            "Unable to reach the Twiggy Genie MCP server. Make sure mcp_server.py is running.",
+            f"Unable to reach the Twiggy Genie MCP server{detail}. Make sure the MCP server is running and TWIGGY_MCP_URL is correct.",
         )
+
     return (
         "agent_error",
         f"Assistant error: {raw[:240]}" if raw else "An unexpected assistant error occurred.",

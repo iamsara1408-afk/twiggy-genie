@@ -346,7 +346,7 @@ async function loadCatalog() {
   $("home-restaurants-grid").innerHTML = skeletonCards(8);
   $("explore-dishes-grid").innerHTML = skeletonCards(8);
   try {
-    const health = await apiRequest("/health");
+    const health = await apiRequest("/");
     if (!health || (health.status && health.status !== "ok" && health.status !== "healthy")) throw new Error("offline");
     const [r, d] = await Promise.all([apiRequest("/restaurants"), apiRequest("/dishes")]);
     allRestaurants = Array.isArray(r) ? r : [];

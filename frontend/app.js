@@ -3,15 +3,6 @@
 // Never exposes API keys, passwords, JWTs, or internal backend technology.
 
 const TOKEN_STORAGE_KEY = "twiggy_genie_access_token";
-const API_BASE_URL = window.location.pathname.startsWith("/app")
-  ? window.location.origin
-  : "https://twiggy-genie-backend-service.onrender.com";
-
-function apiUrl(path) {
-  if (/^https?:\/\//i.test(path)) return path;
-  const normalized = path.startsWith("/") ? path : `/${path}`;
-  return `${API_BASE_URL.replace(/\/+$/, "")}${normalized}`;
-}
 
 // ---- Verified Local Dish & Category Photography ----
 const CUISINE_IMAGES = {
@@ -95,52 +86,13 @@ const FALLBACK_SVG =
   "data:image/svg+xml;utf8," +
   encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">' +
-    '<rect width="320" height="200" fill="#2E1418"/>' +
-    '<text x="160" y="108" font-family="sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#FF8C42" font-family="Georgia,serif">Twiggy Genie ✦</text>' +
-    "</svg>"
+      '<rect width="320" height="200" fill="#2E1418"/>' +
+      '<text x="160" y="108" font-family="sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#FF8C42" font-family="Georgia,serif">Twiggy Genie ✦</text>' +
+      "</svg>"
   );
 
-// Multiple distinct real photos for popular dishes so different restaurants serving the same dish
-// show genuinely different photographs.
-const DISH_IMAGE_POOLS = {
-  "mysore masala dosa": [
-    "images/alt/mysore-dosa-alt-1.jpg",
-    "images/alt/mysore-dosa-alt-2.jpg",
-    "images/tg-d-masala-dosa.jpg",
-    "images/alt/masala-dosa-alt-1.jpg",
-    "images/alt/masala-dosa-alt-2.jpg",
-  ],
-  "masala dosa": [
-    "images/tg-d-masala-dosa.jpg",
-    "images/alt/masala-dosa-alt-1.jpg",
-    "images/alt/masala-dosa-alt-2.jpg",
-    "images/alt/mysore-dosa-alt-1.jpg",
-    "images/alt/mysore-dosa-alt-2.jpg",
-  ],
-  "pav bhaji": [
-    "images/tg-d-pav-bhaji.jpg",
-    "images/alt/pav-bhaji-alt-1.jpg",
-  ],
-  "mutton biryani": [
-    "images/tg-d-mutton-biryani.jpg",
-    "images/alt/mutton-biryani-alt-1.jpg",
-  ],
-};
-
-function getDishImage(dish, cuisine = "", dishImageCounter = null) {
+function getDishImage(dish, cuisine = "") {
   const lower = String(dish.name || "").toLowerCase();
-  const restKey = String(dish.restaurant_id || dish.restaurant_name || dish.id || dish.dish_id || "");
-  for (const [needle, pool] of Object.entries(DISH_IMAGE_POOLS)) {
-    if (lower.includes(needle) && pool.length) {
-      if (dishImageCounter) {
-        const idx = dishImageCounter.get(needle) || 0;
-        dishImageCounter.set(needle, idx + 1);
-        return pool[idx % pool.length];
-      }
-      const seed = stableHash(`${restKey}|${dish.name || ""}`);
-      return pool[seed % pool.length];
-    }
-  }
   for (const [needle, path] of DISH_IMAGES) {
     if (lower.includes(needle)) {
       return path;
@@ -149,148 +101,8 @@ function getDishImage(dish, cuisine = "", dishImageCounter = null) {
   return CUISINE_IMAGES[cuisine] || "images/tg-hero-feast.jpg";
 }
 
-// Distinct photo pools per cuisine so different restaurants show varied food photography.
-const CUISINE_IMAGE_POOLS = {
-  "South Indian": [
-    "images/tg-d-masala-dosa.jpg",
-    "images/tg-d-idli-sambar.jpg",
-    "images/tg-d-medu-vada.jpg",
-    "images/tg-d-rava-upma.jpg",
-    "images/tg-d-lemon-rice.jpg",
-    "images/tg-d-chettinad-chicken.jpg",
-    "images/tg-south-indian.jpg",
-  ],
-  "North Indian": [
-    "images/tg-d-butter-chicken.jpg",
-    "images/tg-d-dal-makhani.jpg",
-    "images/tg-d-paneer-butter-masala.jpg",
-    "images/tg-d-kadai-paneer.jpg",
-    "images/tg-d-rogan-josh.jpg",
-    "images/tg-d-chole-bhature.jpg",
-    "images/tg-d-aloo-paratha.jpg",
-    "images/tg-d-jeera-rice.jpg",
-    "images/tg-d-veg-thali.jpg",
-    "images/tg-north-indian.jpg",
-  ],
-  Biryani: [
-    "images/tg-d-chicken-biryani.jpg",
-    "images/tg-d-mutton-biryani.jpg",
-    "images/tg-d-veg-biryani.jpg",
-    "images/tg-d-paneer-biryani.jpg",
-    "images/tg-d-egg-biryani.jpg",
-    "images/tg-biryani.jpg",
-  ],
-  Chinese: [
-    "images/tg-d-hakka-noodles.jpg",
-    "images/tg-d-veg-manchurian.jpg",
-    "images/tg-d-chilli-paneer.jpg",
-    "images/tg-d-schezwan-rice.jpg",
-    "images/tg-d-egg-fried-rice.jpg",
-    "images/tg-d-kung-pao-chicken.jpg",
-    "images/tg-chinese.jpg",
-  ],
-  "Street Food": [
-    "images/tg-d-pav-bhaji.jpg",
-    "images/tg-d-pani-puri.jpg",
-    "images/tg-d-bhel-puri.jpg",
-    "images/tg-d-vada-pav.jpg",
-    "images/tg-d-dabeli.jpg",
-    "images/tg-d-kathi-roll.jpg",
-    "images/tg-street-food.jpg",
-  ],
-  Seafood: [
-    "images/tg-d-prawn-curry.jpg",
-    "images/tg-d-crab-masala.jpg",
-    "images/tg-d-fish-fry.jpg",
-    "images/tg-seafood.jpg",
-  ],
-  Healthy: [
-    "images/tg-d-quinoa-salad.jpg",
-    "images/tg-d-paneer-salad.jpg",
-    "images/tg-d-sprouts-chaat.jpg",
-    "images/tg-d-millet-khichdi.jpg",
-    "images/tg-d-grilled-chicken-bowl.jpg",
-    "images/tg-healthy.jpg",
-  ],
-  Desserts: [
-    "images/tg-d-gulab-jamun.jpg",
-    "images/tg-d-rasmalai.jpg",
-    "images/tg-d-fruit-custard.jpg",
-    "images/tg-d-chocolate-brownie.jpg",
-    "images/tg-d-peanut-chikki.jpg",
-    "images/tg-desserts.jpg",
-  ],
-};
-
-// Food keywords in a restaurant's name map to matching food photos.
-const RESTAURANT_KEYWORD_IMAGES = [
-  ["biryani", CUISINE_IMAGE_POOLS.Biryani],
-  ["dosa", ["images/tg-d-masala-dosa.jpg", "images/tg-south-indian.jpg", "images/tg-d-idli-sambar.jpg", "images/tg-d-medu-vada.jpg"]],
-  ["tiffin", ["images/tg-d-idli-sambar.jpg", "images/tg-d-medu-vada.jpg", "images/tg-d-rava-upma.jpg", "images/tg-d-lemon-rice.jpg", "images/tg-d-masala-dosa.jpg", "images/tg-d-veg-thali.jpg"]],
-  ["chaat", ["images/tg-d-pani-puri.jpg", "images/tg-d-bhel-puri.jpg", "images/tg-d-dabeli.jpg", "images/tg-d-sprouts-chaat.jpg", "images/tg-d-pav-bhaji.jpg", "images/tg-street-food.jpg"]],
-  ["sweet", CUISINE_IMAGE_POOLS.Desserts],
-  ["coastal", CUISINE_IMAGE_POOLS.Seafood],
-  ["dragon", CUISINE_IMAGE_POOLS.Chinese],
-  ["green", ["images/tg-d-quinoa-salad.jpg", "images/tg-d-paneer-salad.jpg", "images/tg-d-millet-khichdi.jpg", "images/tg-d-sprouts-chaat.jpg", "images/tg-healthy.jpg"]],
-  ["grill", ["images/tg-d-grilled-chicken-bowl.jpg", "images/tg-d-butter-chicken.jpg", "images/tg-d-chettinad-chicken.jpg", "images/tg-d-rogan-josh.jpg", "images/tg-d-kathi-roll.jpg"]],
-];
-
-function stableHash(str) {
-  let h = 2166136261;
-  const s = String(str || "");
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h);
-}
-
-// Match restaurant food keywords first (when present in the restaurant's name),
-// otherwise rotate through the restaurant's actual cuisine pool so cards stay varied.
-function getRestaurantImage(rest, seenPoolCounter = null) {
-  const nameLower = String(rest.name || "").toLowerCase();
-  let poolKey = `cuisine:${rest.cuisine}`;
-  let pool = CUISINE_IMAGE_POOLS[rest.cuisine];
-  for (const [keyword, kwPool] of RESTAURANT_KEYWORD_IMAGES) {
-    if (nameLower.includes(keyword) && kwPool && kwPool.length) {
-      poolKey = `kw:${keyword}`;
-      pool = kwPool;
-      break;
-    }
-  }
-  if (pool && pool.length) {
-    if (seenPoolCounter) {
-      const idx = seenPoolCounter.get(poolKey) || 0;
-      seenPoolCounter.set(poolKey, idx + 1);
-      return pool[idx % pool.length];
-    }
-    const idxSeed = stableHash(`${rest.id || ""}|${rest.name || ""}`);
-    return pool[idxSeed % pool.length];
-  }
+function getRestaurantImage(rest) {
   return CUISINE_IMAGES[rest.cuisine] || "images/tg-hero-feast.jpg";
-}
-
-// Round-robin dishes by base name so adjacent cards never repeat the same photo.
-function interleaveByDishBase(list) {
-  const buckets = new Map();
-  for (const d of list) {
-    const base = String(d.name || "").replace(/\s*\([^)]*\)$/, "").trim().toLowerCase();
-    if (!buckets.has(base)) buckets.set(base, []);
-    buckets.get(base).push(d);
-  }
-  const queues = [...buckets.values()];
-  const out = [];
-  let added = true;
-  while (added) {
-    added = false;
-    for (const q of queues) {
-      if (q.length) {
-        out.push(q.shift());
-        added = true;
-      }
-    }
-  }
-  return out;
 }
 
 function createImg(src, alt, className) {
@@ -331,19 +143,8 @@ const PENDING_PROMPT_KEY = "twiggy_genie_pending_prompt";
 let lastSection = "home";
 const OFFLINE_MSG = "Genie is resting right now — this needs the Twiggy backend running. Start the backend and refresh.";
 
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money = (v) => `₹${Number(v || 0).toLocaleString("en-IN")}`;
-function formatOrderDateTime(iso) {
-  if (!iso) return "";
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return String(iso);
-  const dd = String(dt.getDate()).padStart(2, "0");
-  const mm = String(dt.getMonth() + 1).padStart(2, "0");
-  const yyyy = dt.getFullYear();
-  const hh = String(dt.getHours()).padStart(2, "0");
-  const min = String(dt.getMinutes()).padStart(2, "0");
-  return `${dd}/${mm}/${yyyy}, ${hh}:${min}`;
-}
 function friendlyError(err, fallback = "Something went wrong. Please try again.") {
   if (!err) return fallback;
   if (err.status === 401) return "Please sign in to continue.";
@@ -357,7 +158,7 @@ function offlineError() { const e = new Error(OFFLINE_MSG); e.offline = true; re
 function renderOffline(el, what, retry) {
   el.innerHTML = "";
   const box = document.createElement("div"); box.className = "empty-box offline-box";
-  const orn = document.createElement("span"); orn.className = "empty-orn"; orn.setAttribute("aria-hidden", "true"); orn.textContent = "✦";
+  const orn = document.createElement("span"); orn.className = "empty-orn"; orn.setAttribute("aria-hidden","true"); orn.textContent = "✦";
   const title = document.createElement("strong"); title.textContent = "Genie is resting right now";
   const text = document.createElement("span");
   text.textContent = `${what} needs the Twiggy backend running. Start the backend, then tap retry — no need to reload the page.`;
@@ -367,7 +168,7 @@ function renderOffline(el, what, retry) {
   el.appendChild(box);
 }
 function skeletonCards(n = 8) {
-  return Array.from({ length: n }, () => '<div class="skeleton-card" aria-hidden="true"><div class="skeleton-img"></div><div class="skeleton-lines"><div class="skeleton-line"></div><div class="skeleton-line short"></div></div></div>').join("");
+  return Array.from({length:n}, () => '<div class="skeleton-card" aria-hidden="true"><div class="skeleton-img"></div><div class="skeleton-lines"><div class="skeleton-line"></div><div class="skeleton-line short"></div></div></div>').join("");
 }
 function emptyBox(title, text) {
   return `<div class="empty-box"><span class="empty-orn" aria-hidden="true">✦</span><strong>${esc(title)}</strong><span>${esc(text)}</span></div>`;
@@ -467,7 +268,7 @@ async function apiRequest(path, opts = {}) {
   if (opts.auth && getToken()) headers["Authorization"] = `Bearer ${getToken()}`;
   let res;
   try {
-    res = await fetch(apiUrl(path), {
+    res = await fetch(path, {
       method: opts.method || "GET",
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -725,75 +526,16 @@ function cartQtyFor(dishId) {
   const it = (currentCart.items || []).find((i) => String(i.dish_id) === String(dishId));
   return it ? it.quantity : 0;
 }
-// ---- Dish Variant Grouping (Standard / Regular / Large / Combo / Special / Coastal) ----
-const VARIANT_ORDER = { Standard: 0, Regular: 1, Large: 2, Combo: 3, Special: 4, Coastal: 5 };
-
-function parseDishVariant(name) {
-  const raw = String(name || "").trim();
-  const m = raw.match(/\s*\(([^)]+)\)$/);
-  if (m) {
-    return {
-      baseName: raw.slice(0, m.index).trim(),
-      variantLabel: m[1].trim(),
-    };
-  }
-  return { baseName: raw, variantLabel: "Standard" };
-}
-
-function groupDishesByVariant(dishes) {
-  const map = new Map();
-  for (const rawDish of dishes) {
-    const d = rawDish && rawDish.dish_id != null && rawDish.id == null
-      ? { ...rawDish, id: rawDish.dish_id }
-      : rawDish;
-    const restKey = String(d.restaurant_id ?? d.restaurant_name ?? "");
-    const { baseName } = parseDishVariant(d.name);
-    const key = `${restKey}::${baseName.toLowerCase()}`;
-    if (!map.has(key)) map.set(key, []);
-    map.get(key).push(d);
-  }
-  const groups = [];
-  for (const arr of map.values()) {
-    arr.sort((a, b) => {
-      const va = VARIANT_ORDER[parseDishVariant(a.name).variantLabel] ?? 99;
-      const vb = VARIANT_ORDER[parseDishVariant(b.name).variantLabel] ?? 99;
-      return va !== vb ? va - vb : Number(a.price || 0) - Number(b.price || 0);
-    });
-    // Hide duplicate dropdown entries with the exact same (label, price) unless already in cart
-    const deduped = [];
-    const seenOpt = new Set();
-    for (const d of arr) {
-      const key = `${parseDishVariant(d.name).variantLabel}::${d.price}`;
-      const inCartNow = cartQtyFor(d.id ?? d.dish_id) > 0;
-      if (!seenOpt.has(key) || inCartNow) {
-        seenOpt.add(key);
-        deduped.push(d);
-      }
-    }
-    // Prefer a variant already in cart; otherwise prefer highest-rated
-    const inCart = deduped.find((d) => cartQtyFor(d.id ?? d.dish_id) > 0);
-    const primary = inCart || [...deduped].sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0))[0];
-    groups.push({ primary, variants: deduped });
-  }
-  return groups;
-}
-
-function buildDishCard(dish, restaurant, variantGroup = null, dishImageCounter = null) {
+function buildDishCard(dish, restaurant) {
   // Normalise chat recommendation shape {dish_id,name,restaurant_name,...}
   if (dish && dish.dish_id != null && dish.id == null) dish = { ...dish, id: dish.dish_id };
-  const variants = Array.isArray(variantGroup) && variantGroup.length > 1 ? variantGroup : null;
-  const rawRestName = String(dish.restaurant_name || "").trim();
-  const lookupById =
-    restaurantsById[dish.restaurant_id] ||
-    (/^R\d+$/i.test(rawRestName) ? restaurantsById[rawRestName.toUpperCase()] : null);
-  const rest = restaurant || lookupById || (rawRestName && !/^R\d+$/i.test(rawRestName) ? { name: rawRestName, is_open: dish.is_open } : {});
+  const rest = restaurant || restaurantsById[dish.restaurant_id] || (dish.restaurant_name ? { name: dish.restaurant_name, is_open: dish.is_open } : {});
   const card = document.createElement("article");
   card.className = "dish-card";
 
   const imgWrap = document.createElement("div");
   imgWrap.className = "dish-img-wrap";
-  const imgEl = createImg(getDishImage(dish, rest.cuisine || "", dishImageCounter), dish.name, "dish-img");
-  imgWrap.appendChild(imgEl);
+  imgWrap.appendChild(createImg(getDishImage(dish, rest.cuisine || ""), dish.name, "dish-img"));
 
   const body = document.createElement("div");
   body.className = "dish-body";
@@ -802,126 +544,75 @@ function buildDishCard(dish, restaurant, variantGroup = null, dishImageCounter =
   top.className = "dish-top";
   const title = document.createElement("div");
   title.className = "rec-title";
+  title.textContent = dish.name;
   const dot = document.createElement("span");
+  dot.className = `diet-dot ${dish.veg_type === "nonveg" ? "nonveg" : dish.veg_type === "egg" ? "egg" : ""}`;
+  dot.title = dish.jain_friendly ? "Jain-friendly Veg" : dish.veg_type;
   top.append(title, dot);
 
   const restName = document.createElement("div");
   restName.className = "rec-meta";
-  const resolvedRestName =
-    rest.name ||
-    (dish.restaurant_name && !/^R\d+$/i.test(String(dish.restaurant_name)) ? dish.restaurant_name : "");
-  restName.textContent = resolvedRestName;
-
-  let variantWrap = null;
-  let variantSelect = null;
-  if (variants) {
-    variantWrap = document.createElement("div");
-    variantWrap.className = "variant-select-row";
-    const vLabel = document.createElement("label");
-    vLabel.className = "variant-label";
-    vLabel.textContent = "Size / Option";
-    variantSelect = document.createElement("select");
-    variantSelect.className = "variant-select";
-    variantSelect.setAttribute("aria-label", `Choose size or combo for ${parseDishVariant(dish.name).baseName}`);
-    for (const v of variants) {
-      const opt = document.createElement("option");
-      const vId = v.id ?? v.dish_id;
-      opt.value = String(vId);
-      const { variantLabel } = parseDishVariant(v.name);
-      opt.textContent = `${variantLabel} — ₹${v.price}`;
-      if (String(vId) === String(dish.id ?? dish.dish_id)) opt.selected = true;
-      variantSelect.appendChild(opt);
-    }
-    variantWrap.append(vLabel, variantSelect);
-  }
+  restName.textContent = rest.name || dish.restaurant_name || "";
 
   const meta = document.createElement("div");
   meta.className = "rec-meta";
+  const dietLabel = dish.jain_friendly ? "Jain-friendly · Veg" : ({veg:"Veg",nonveg:"Non-veg",egg:"Egg",jain:"Jain"}[dish.veg_type] || dish.veg_type || "");
+  const prep = dish.prep_minutes ? ` · ⏱ Prep ${dish.prep_minutes} min (+ travel)` : "";
+  meta.textContent = `${dietLabel} · ★ ${dish.rating ?? "—"}${prep}`;
   meta.title = "Delivery ETA = prep time + travel time from the restaurant to your address. Travel depends on your address, so only prep time is shown here.";
-
   const badges = document.createElement("div");
   badges.className = "badge-row";
+  const addBadge = (t, cls="") => { const b=document.createElement("span"); b.className=`badge ${cls}`; b.textContent=t; badges.appendChild(b); };
+  if (rest.is_open === false || dish.is_open === false) addBadge("CLOSED — ordering unavailable", "badge-closed");
+  if (dish.jain_friendly) addBadge("Jain-friendly", "badge-brand");
+  const spice = Number(dish.spice_level || 0);
+  if (spice > 0) addBadge(`${"🌶".repeat(Math.min(spice,3))} spice ${spice}/5`, "badge-spice");
+  const allergens = Array.isArray(dish.allergens) ? dish.allergens.filter(Boolean) : [];
+  if (allergens.length) allergens.slice(0,4).forEach((a) => addBadge(`Contains: ${a}`, "badge-allergen"));
+  else if (dish.allergens) addBadge("No listed allergens", "badge-brand");
 
   const footer = document.createElement("div");
   footer.className = "rec-footer";
   const price = document.createElement("strong");
-  const actionSlot = document.createElement("div");
-  footer.append(price, actionSlot);
+  price.textContent = `₹${dish.price}`;
 
-  function renderDishState(active) {
-    const { baseName } = parseDishVariant(active.name);
-    title.textContent = variants ? baseName : active.name;
-    imgEl.alt = active.name;
-    dot.className = `diet-dot ${active.veg_type === "nonveg" ? "nonveg" : active.veg_type === "egg" ? "egg" : ""}`;
-    dot.title = active.jain_friendly ? "Jain-friendly Veg" : active.veg_type;
-
-    const dietLabel = active.jain_friendly ? "Jain-friendly · Veg" : ({ veg: "Veg", nonveg: "Non-veg", egg: "Egg", jain: "Jain" }[active.veg_type] || active.veg_type || "");
-    const prep = active.prep_minutes ? ` · ⏱ Prep ${active.prep_minutes} min (+ travel)` : "";
-    meta.textContent = `${dietLabel} · ★ ${active.rating ?? "—"}${prep}`;
-
-    badges.innerHTML = "";
-    const addBadge = (t, cls = "") => { const b = document.createElement("span"); b.className = `badge ${cls}`; b.textContent = t; badges.appendChild(b); };
-    if (rest.is_open === false || active.is_open === false) addBadge("CLOSED — ordering unavailable", "badge-closed");
-    if (active.jain_friendly) addBadge("Jain-friendly", "badge-brand");
-    const spice = Number(active.spice_level || 0);
-    if (spice > 0) addBadge(`${"🌶".repeat(Math.min(spice, 3))} spice ${spice}/5`, "badge-spice");
-    const allergens = Array.isArray(active.allergens) ? active.allergens.filter(Boolean) : [];
-    if (allergens.length) allergens.slice(0, 4).forEach((a) => addBadge(`Contains: ${a}`, "badge-allergen"));
-    else if (active.allergens) addBadge("No listed allergens", "badge-brand");
-
-    price.textContent = `₹${active.price}`;
-    actionSlot.innerHTML = "";
-
-    const isOpen = rest.is_open !== false && active.is_open !== false;
-    const dishId = active.id ?? active.dish_id;
-    const qty = cartQtyFor(dishId);
-    let action;
-    if (!isOpen) {
-      action = document.createElement("button");
-      action.type = "button"; action.className = "btn btn-ghost btn-sm btn-closed"; action.textContent = "CLOSED"; action.disabled = true; action.setAttribute("aria-label", `${active.name} unavailable — restaurant is closed`);
-    } else if (qty > 0) {
-      action = document.createElement("div");
-      action.className = "qty-stepper";
-      action.setAttribute("aria-label", `Quantity of ${active.name} in cart`);
-      const dec = document.createElement("button"); dec.type = "button"; dec.textContent = "−"; dec.setAttribute("aria-label", "Decrease quantity");
-      dec.addEventListener("click", () => qty <= 1 ? handleRemoveCartItem(dishId) : handleUpdateCartItem(dishId, qty - 1));
-      const val = document.createElement("span"); val.textContent = String(qty);
-      const inc = document.createElement("button"); inc.type = "button"; inc.textContent = "+"; inc.setAttribute("aria-label", "Increase quantity");
-      inc.addEventListener("click", () => handleAddToCart(dishId, 1, inc));
-      action.append(dec, val, inc);
-    } else {
-      action = document.createElement("button");
-      action.type = "button"; action.className = "btn btn-primary btn-sm"; action.textContent = "ADD +";
-      action.setAttribute("aria-label", `Add ${active.name} to cart`);
-      action.addEventListener("click", () => handleAddToCart(dishId, 1, action));
-    }
-    actionSlot.appendChild(action);
+  const isOpen = rest.is_open !== false && dish.is_open !== false;
+  const dishId = dish.id ?? dish.dish_id;
+  const qty = cartQtyFor(dishId);
+  let action;
+  if (!isOpen) {
+    action = document.createElement("button");
+    action.type = "button"; action.className = "btn btn-ghost btn-sm btn-closed"; action.textContent = "CLOSED"; action.disabled = true; action.setAttribute("aria-label", `${dish.name} unavailable — restaurant is closed`);
+  } else if (qty > 0) {
+    action = document.createElement("div");
+    action.className = "qty-stepper";
+    action.setAttribute("aria-label", `Quantity of ${dish.name} in cart`);
+    const dec = document.createElement("button"); dec.type="button"; dec.textContent="−"; dec.setAttribute("aria-label","Decrease quantity");
+    dec.addEventListener("click", () => qty <= 1 ? handleRemoveCartItem(dishId) : handleUpdateCartItem(dishId, qty - 1));
+    const val = document.createElement("span"); val.textContent = String(qty);
+    const inc = document.createElement("button"); inc.type="button"; inc.textContent="+"; inc.setAttribute("aria-label","Increase quantity");
+    inc.addEventListener("click", () => handleAddToCart(dishId, 1, inc));
+    action.append(dec, val, inc);
+  } else {
+    action = document.createElement("button");
+    action.type = "button"; action.className = "btn btn-primary btn-sm"; action.textContent = "ADD +";
+    action.setAttribute("aria-label", `Add ${dish.name} to cart`);
+    action.addEventListener("click", () => handleAddToCart(dishId, 1, action));
   }
-
-  renderDishState(dish);
-
-  if (variantSelect && variants) {
-    variantSelect.addEventListener("change", () => {
-      const chosen = variants.find((v) => String(v.id ?? v.dish_id) === String(variantSelect.value));
-      if (chosen) renderDishState(chosen);
-    });
-  }
-
-  body.append(top, restName);
-  if (variantWrap) body.appendChild(variantWrap);
-  body.append(meta, badges, footer);
+  footer.append(price, action);
+  body.append(top, restName, meta, badges, footer);
   card.append(imgWrap, body);
   attachTilt(card);
   return card;
 }
 
-function buildRestaurantCard(r, seenPoolCounter = null) {
+function buildRestaurantCard(r) {
   const card = document.createElement("article");
   card.className = "restaurant-card";
 
   const banner = document.createElement("div");
   banner.className = `rest-banner${r.is_open ? "" : " closed"}`;
-  banner.appendChild(createImg(getRestaurantImage(r, seenPoolCounter), `${r.name} — ${r.cuisine}`, "rest-img"));
+  banner.appendChild(createImg(getRestaurantImage(r), `${r.name} — ${r.cuisine}`, "rest-img"));
 
   const tags = document.createElement("div");
   tags.className = "rest-overlay-tags";
@@ -1049,10 +740,9 @@ function renderHomeRestaurants() {
   restsGrid.innerHTML = "";
   const pool = allRestaurants;
   $("home-restaurant-count").textContent = `${allRestaurants.length} restaurants`;
-  const sorted = [...pool].sort((a, b) => (b.is_open - a.is_open) || (b.rating - a.rating));
+  const sorted = [...pool].sort((a,b) => (b.is_open - a.is_open) || (b.rating - a.rating));
   if (!sorted.length) { restsGrid.innerHTML = emptyBox("No restaurants yet", "Please try again in a moment."); return; }
-  const homeRestCounter = new Map();
-  for (const r of sorted.slice(0, 12)) restsGrid.appendChild(buildRestaurantCard(r, homeRestCounter));
+  for (const r of sorted.slice(0, 12)) restsGrid.appendChild(buildRestaurantCard(r));
 }
 function rerenderDishGrids() {
   // Refresh ADD/stepper states after cart changes without refetching catalog
@@ -1080,8 +770,7 @@ async function openRestaurantMenu(restaurant) {
   const grid = $("menu-dishes-grid");
   grid.innerHTML = "";
   if (!dishes.length) grid.innerHTML = emptyBox("No dishes listed here yet", "Try another restaurant, or ask Genie for a recommendation.");
-  const groupedMenu = groupDishesByVariant(dishes);
-  for (const g of groupedMenu) grid.appendChild(buildDishCard(g.primary, restaurant, g.variants));
+  for (const d of [...dishes].sort((a,b)=>b.rating-a.rating)) grid.appendChild(buildDishCard(d, restaurant));
   navigate("menu");
 }
 
@@ -1111,14 +800,13 @@ function renderExploreRestaurants() {
     (!cuisine || r.cuisine === cuisine) &&
     (!minRating || Number(r.rating) >= minRating) &&
     (!open || (open === "open" ? r.is_open : !r.is_open))
-  ).sort((a, b) => (b.is_open - a.is_open) || (b.rating - a.rating));
+  ).sort((a,b) => (b.is_open - a.is_open) || (b.rating - a.rating));
   const openCount = list.filter((r) => r.is_open).length;
   $("explore-rest-count").textContent = `${list.length} of ${allRestaurants.length} restaurants · ${openCount} open now · ${list.length - openCount} closed · tap a restaurant to open its menu (25 dishes each)`;
   $("explore-subtitle").textContent = `${allRestaurants.length} restaurants · ${allDishes.length.toLocaleString("en-IN")} dishes · ${new Set(allRestaurants.map((r) => r.city)).size} cities — pick a restaurant, open its menu.`;
   grid.innerHTML = "";
   if (!list.length) { grid.innerHTML = emptyBox("No restaurants match those filters", "Try another city or cuisine — or ask Genie to find something close."); return; }
-  const exploreRestCounter = new Map();
-  for (const r of list) grid.appendChild(buildRestaurantCard(r, exploreRestCounter));
+  for (const r of list) grid.appendChild(buildRestaurantCard(r));
   observeReveals();
 }
 function renderExploreDishes() {
@@ -1141,7 +829,7 @@ function renderExploreDishes() {
     if (excludeAllergen && Array.isArray(d.allergens) && d.allergens.includes(excludeAllergen)) return false;
     if (maxSpice && Number(d.spice_level || 0) > maxSpice) return false;
     return true;
-  }).sort((a, b) => b.rating - a.rating);
+  }).sort((a,b) => b.rating - a.rating);
 
   const chip = $("explore-active-chip");
   if (activeCategory) {
@@ -1160,9 +848,7 @@ function renderExploreDishes() {
       : skeletonCards(8);
     return;
   }
-  const groupedExplore = groupDishesByVariant(interleaveByDishBase(list));
-  const exploreDishImgCounter = new Map();
-  for (const g of groupedExplore.slice(0, 60)) grid.appendChild(buildDishCard(g.primary, null, g.variants, exploreDishImgCounter));
+  for (const d of list.slice(0, 60)) grid.appendChild(buildDishCard(d));
 }
 
 async function runSearch(e) {
@@ -1188,13 +874,10 @@ async function runSearch(e) {
     $("search-rest-count").textContent = `${rests.length} found`;
     const dg = $("search-dishes-grid");
     dg.innerHTML = dishes.length ? "" : emptyBox("No dishes found", "Try a different craving — dosa, biryani, paneer…");
-    const groupedSearch = groupDishesByVariant(interleaveByDishBase(dishes));
-    const searchDishImgCounter = new Map();
-    groupedSearch.slice(0, 36).forEach((g) => dg.appendChild(buildDishCard(g.primary, null, g.variants, searchDishImgCounter)));
+    dishes.slice(0, 36).forEach((d) => dg.appendChild(buildDishCard(d)));
     const rg = $("search-rests-grid");
     rg.innerHTML = rests.length ? "" : emptyBox("No restaurants found", "Try searching a cuisine or a city instead.");
-    const searchRestCounter = new Map();
-    rests.slice(0, 24).forEach((r) => rg.appendChild(buildRestaurantCard(r, searchRestCounter)));
+    rests.slice(0, 24).forEach((r) => rg.appendChild(buildRestaurantCard(r)));
     observeReveals();
   } catch (err) {
     $("search-dish-count").textContent = "";
@@ -1463,9 +1146,12 @@ async function handleSaveAddress(e) {
     address_type: $("addr-type").value,
     is_default: $("addr-default").checked,
   };
-  if (!payload.full_name || !payload.house_number || !payload.street || !payload.area || !payload.city || !payload.state) { $("addr-error").textContent = "Please fill in name, house, street, area, city and state."; $("addr-error").hidden = false; return; }
-  if (!/^[6-9]\d{9}$/.test($("addr-phone").value.replace(/\D/g, ""))) { $("addr-error").textContent = "Please enter a valid 10-digit Indian mobile number."; $("addr-error").hidden = false; return; }
-  if (!/^\d{6}$/.test(payload.pin_code)) { $("addr-error").textContent = "PIN code must be 6 digits."; $("addr-error").hidden = false; return; }
+  if (!payload.full_name || !payload.house_number || !payload.street || !payload.area || !payload.city || !payload.state)
+    { $("addr-error").textContent = "Please fill in name, house, street, area, city and state."; $("addr-error").hidden = false; return; }
+  if (!/^[6-9]\d{9}$/.test($("addr-phone").value.replace(/\D/g, "")))
+    { $("addr-error").textContent = "Please enter a valid 10-digit Indian mobile number."; $("addr-error").hidden = false; return; }
+  if (!/^\d{6}$/.test(payload.pin_code))
+    { $("addr-error").textContent = "PIN code must be 6 digits."; $("addr-error").hidden = false; return; }
   try {
     const saved = id
       ? await apiRequest(`/addresses/${id}`, { method: "PUT", auth: true, body: payload })
@@ -1606,7 +1292,7 @@ function renderOrdersList(orders) {
     const itemsStr = (order.items || []).map((i) => `${i.name} × ${i.quantity}`).join(", ");
     card.innerHTML =
       `<div class="order-card-header"><span class="order-id">${esc(order.order_id)}</span><span class="order-badge order-badge-${esc(order.status)}">${esc(order.status)}</span></div>` +
-      `<div class="muted">${esc(formatOrderDateTime(order.created_at))} · ${esc(order.payment_method || "Cash on Delivery")}</div>` +
+      `<div class="muted">${esc(new Date(order.created_at).toLocaleString())} · ${esc(order.payment_method || "Cash on Delivery")}</div>` +
       `<div style="margin-top:6px;">${esc(itemsStr)}</div>`;
     const footer = document.createElement("div");
     footer.className = "order-footer";
@@ -1654,7 +1340,7 @@ async function openOrderTracking(orderId) {
       "Out for delivery",
       "Delivered",
     ];
-    const statusIdx = { placed: 0, accepted: 1, preparing: 2, ready: 3, picked_up: 4, out_for_delivery: 5, delivered: 6 }[order.status] ?? 0;
+    const statusIdx = { placed:0, accepted:1, preparing:2, ready:3, picked_up:4, out_for_delivery:5, delivered:6 }[order.status] ?? 0;
     const timelineHtml = steps.map((label, idx) => {
       const cls = isCancelled ? (idx === 0 ? "cancelled" : "") : (idx < statusIdx ? "done" : idx === statusIdx ? "active" : "");
       return `<li class="timeline-step ${cls}"><span class="timeline-dot"></span><span>${esc(label)}${idx === 0 && isCancelled ? " (Cancelled)" : ""}</span></li>`;
@@ -1677,7 +1363,7 @@ async function openOrderTracking(orderId) {
       catch (err) { if (!handleAuthFailure(err)) showToast(friendlyError(err, "That order could not be cancelled.")); }
     });
     if (trackingPoll) clearInterval(trackingPoll);
-    if (!["delivered", "cancelled"].includes(order.status)) {
+    if (!["delivered","cancelled"].includes(order.status)) {
       trackingPoll = setInterval(async () => {
         try {
           const st = await apiRequest(`/orders/${encodeURIComponent(orderId)}/status`, { auth: true });
@@ -1706,31 +1392,29 @@ function appendChatBubble(role, text, extra = "") {
 }
 
 const TOOL_LABELS = {
-  search_dishes: "Searching dishes", search_restaurants: "Searching restaurants",
-  get_recommendations: "Finding recommendations", recommend_dishes: "Finding recommendations",
-  get_dish: "Checking dish details", get_restaurant: "Checking restaurant",
-  add_to_cart: "Adding to cart", update_cart_item: "Updating cart", remove_from_cart: "Removing from cart",
-  clear_cart: "Clearing cart", get_cart: "Checking your cart", view_cart: "Checking your cart",
-  preview_order: "Previewing order total", place_order: "Placing order (only with your yes)",
-  cancel_order: "Cancelling order", get_orders: "Checking your orders", list_addresses: "Checking addresses",
+  search_dishes:"Searching dishes", search_restaurants:"Searching restaurants",
+  get_recommendations:"Finding recommendations", recommend_dishes:"Finding recommendations",
+  get_dish:"Checking dish details", get_restaurant:"Checking restaurant",
+  add_to_cart:"Adding to cart", update_cart_item:"Updating cart", remove_from_cart:"Removing from cart",
+  clear_cart:"Clearing cart", get_cart:"Checking your cart", view_cart:"Checking your cart",
+  preview_order:"Previewing order total", place_order:"Placing order (only with your yes)",
+  cancel_order:"Cancelling order", get_orders:"Checking your orders", list_addresses:"Checking addresses",
 };
 const toolLabel = (t) => TOOL_LABELS[t] || String(t || "Working").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 function renderPreferences(prefs) {
   const box = $("chat-preferences");
   if (!prefs || typeof prefs !== "object") return;
-  const entries = Object.entries(prefs).filter(([, v]) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && !v.length));
+  const entries = Object.entries(prefs).filter(([,v]) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && !v.length));
   if (!entries.length) return;
-  box.innerHTML = '<span class="pref-label">Genie remembers</span>' + entries.map(([k, v]) =>
-    `<span class="badge badge-brand">${esc(k.replace(/_/g, " "))}: ${esc(Array.isArray(v) ? v.join(", ") : v)}</span>`).join("");
+  box.innerHTML = '<span class="pref-label">Genie remembers</span>' + entries.map(([k,v]) =>
+    `<span class="badge badge-brand">${esc(k.replace(/_/g," "))}: ${esc(Array.isArray(v) ? v.join(", ") : v)}</span>`).join("");
   box.hidden = false;
 }
 function renderChatRecs(items) {
   if (!Array.isArray(items) || !items.length) return;
   const grid = document.createElement("div");
   grid.className = "rec-grid";
-  const grouped = groupDishesByVariant(interleaveByDishBase(items));
-  const dishImgCounter = new Map();
-  for (const g of grouped) grid.appendChild(buildDishCard(g.primary, null, g.variants, dishImgCounter));
+  for (const item of items) grid.appendChild(buildDishCard(item));
   $("chat-messages").appendChild(grid);
   $("chat-messages").scrollTop = $("chat-messages").scrollHeight;
 }
@@ -1759,13 +1443,12 @@ async function handleChatSubmit(e) {
   };
   const bubble = appendChatBubble("assistant", "Genie is thinking…", "typing-indicator");
   let streamed = "";
-  let streamFinished = false;
   try {
     let res;
     try {
-      res = await fetch(apiUrl("/chat/stream"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream", Authorization: `Bearer ${getToken()}` },
+      res = await fetch("/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream", Authorization: `Bearer ${getToken()}` },
         body: JSON.stringify({ message }),
       });
     } catch { backendOnline = false; setStatus("Offline", "status-error"); throw offlineError(); }
@@ -1791,12 +1474,7 @@ async function handleChatSubmit(e) {
         setChip(payload.tool, `✦ ${toolLabel(payload.tool)}…`, "running");
       } else if (ev === "tool_result") {
         if (payload.blocked_by_guard) setChip(payload.tool, `🛡 Guardrail: ${payload.result_summary || "blocked to protect your diet / allergen / budget rules"}`, "blocked");
-        else if (payload.is_error) {
-          setChip(payload.tool, `⚠ ${toolLabel(payload.tool)} hit a snag`, "failed");
-          if (payload.result_summary && chipByTool[payload.tool]) {
-            chipByTool[payload.tool].title = String(payload.result_summary);
-          }
-        }
+        else if (payload.is_error) setChip(payload.tool, `⚠ ${toolLabel(payload.tool)} hit a snag`, "failed");
         else setChip(payload.tool, `✓ ${toolLabel(payload.tool)}`, "done");
         if (!payload.is_error) {
           if (["add_to_cart", "update_cart_item", "remove_from_cart", "clear_cart"].includes(payload.tool)) refreshCart();
@@ -1808,20 +1486,13 @@ async function handleChatSubmit(e) {
         bubble.classList.add("streaming");
         streamed += payload.text || ""; bubble.textContent = streamed; $("chat-messages").scrollTop = $("chat-messages").scrollHeight;
       } else if (ev === "error") {
-        streamFinished = true;
-        bubble.classList.remove("typing-indicator", "streaming");
+        bubble.classList.remove("streaming");
         bubble.className = "chat-bubble chat-error";
         const rawMsg = String(payload.message || "");
-        const errCode = String(payload.code || "");
-        if (errCode === "config_error" || errCode === "gemini_auth_error") {
-          bubble.textContent = "Genie AI is unavailable because the server's AI API key is missing or invalid.";
-        } else if (/traceback|exception/i.test(rawMsg)) {
-          bubble.textContent = "Genie hit an unexpected error while replying. Please try again.";
-        } else {
-          bubble.textContent = rawMsg || "Unable to respond right now.";
-        }
+        bubble.textContent = /api[_ ]?key|\.env|configured|traceback|exception/i.test(rawMsg)
+          ? "Genie is resting right now — chat is not switched on in this deployment yet. Explore Restaurant and Search still work when the backend is running."
+          : (rawMsg || "Unable to respond right now.");
       } else if (ev === "done") {
-        streamFinished = true;
         bubble.classList.remove("typing-indicator", "streaming");
         if (!streamed && payload.reply) bubble.textContent = payload.reply;
         if (!bubble.textContent.trim()) bubble.textContent = "Done ✦ Anything else you are craving?";
@@ -1836,15 +1507,7 @@ async function handleChatSubmit(e) {
       parts.forEach((p) => p.trim() && handle(p));
     }
     if (buf.trim()) handle(buf);
-    if (!streamFinished) {
-      bubble.classList.remove("typing-indicator", "streaming");
-      if (!streamed) {
-        bubble.className = "chat-bubble chat-error";
-        bubble.textContent = "Connection to Genie ended before a reply finished. Please try again.";
-      }
-    }
   } catch (err) {
-    bubble.classList.remove("typing-indicator", "streaming");
     bubble.className = "chat-bubble chat-error";
     bubble.textContent = (err && err.offline) || backendOnline === false
       ? "Genie is resting right now — chat needs the Twiggy backend running. Start the backend and ask again."
@@ -1877,11 +1540,11 @@ $("profile-logout-btn").addEventListener("click", handleLogout);
 $("close-menu-btn").addEventListener("click", () => navigate(lastSection === "menu" ? "explore" : lastSection));
 $("explore-tab-restaurants").addEventListener("click", () => { activeCategory = null; setExploreMode("restaurants"); });
 $("explore-tab-dishes").addEventListener("click", () => setExploreMode("dishes"));
-["explore-rest-city", "explore-rest-cuisine", "explore-rest-rating", "explore-rest-open"].forEach((id) => $(id).addEventListener("change", renderExploreRestaurants));
+["explore-rest-city","explore-rest-cuisine","explore-rest-rating","explore-rest-open"].forEach((id) => $(id).addEventListener("change", renderExploreRestaurants));
 $("explore-rest-search").addEventListener("input", renderExploreRestaurants);
-$("explore-rest-clear").addEventListener("click", () => { ["explore-rest-search", "explore-rest-city", "explore-rest-cuisine", "explore-rest-rating", "explore-rest-open"].forEach((id) => { $(id).value = ""; }); renderExploreRestaurants(); });
-["explore-diet-filter", "explore-cuisine-filter", "explore-price-filter", "explore-rating-filter", "explore-city-filter", "explore-allergen-filter", "explore-spice-filter"].forEach((id) => $(id).addEventListener("change", renderExploreDishes));
-$("explore-clear-btn").addEventListener("click", () => { activeCategory = null;["explore-diet-filter", "explore-city-filter", "explore-cuisine-filter", "explore-price-filter", "explore-rating-filter", "explore-allergen-filter", "explore-spice-filter"].forEach((id) => { $(id).value = ""; }); renderExploreDishes(); });
+$("explore-rest-clear").addEventListener("click", () => { ["explore-rest-search","explore-rest-city","explore-rest-cuisine","explore-rest-rating","explore-rest-open"].forEach((id) => { $(id).value = ""; }); renderExploreRestaurants(); });
+["explore-diet-filter","explore-cuisine-filter","explore-price-filter","explore-rating-filter","explore-city-filter","explore-allergen-filter","explore-spice-filter"].forEach((id) => $(id).addEventListener("change", renderExploreDishes));
+$("explore-clear-btn").addEventListener("click", () => { activeCategory = null; ["explore-diet-filter","explore-city-filter","explore-cuisine-filter","explore-price-filter","explore-rating-filter","explore-allergen-filter","explore-spice-filter"].forEach((id) => { $(id).value = ""; }); renderExploreDishes(); });
 $("search-form").addEventListener("submit", runSearch);
 $("search-city").addEventListener("change", runSearch);
 $("chat-form").addEventListener("submit", handleChatSubmit);
@@ -2119,4 +1782,16 @@ restoreSession();
   }
 
   schedule();
+})();
+
+/* Mobile only: shorter hero placeholder so it fits without cutting out.
+   Desktop placeholder is restored untouched above 640px. */
+(function () {
+  var input = document.getElementById("hero-genie-input");
+  if (!input) return;
+  var full = input.getAttribute("placeholder");
+  var mq = window.matchMedia("(max-width: 640px)");
+  function apply() { input.setAttribute("placeholder", mq.matches ? "Spicy veg under ₹300…" : full); }
+  apply();
+  if (mq.addEventListener) mq.addEventListener("change", apply);
 })();

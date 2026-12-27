@@ -18,7 +18,15 @@ import httpx2
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import JSONResponse
 import uvicorn
+
+from mcp_oauth import (
+    build_oauth_routes,
+    build_www_authenticate_header,
+    resolve_oauth_token,
+)
 
 # Load .env from project root (if present) without overriding existing env vars.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -92,7 +100,13 @@ def _extract_bearer_token(ctx: Context) -> str:
             "Authentication required: Authorization header must use 'Bearer <token>'."
         )
 
-    return parts[1].strip()
+    raw_token = parts[1].strip()
+    try:
+        resolved = resolve_oauth_token(raw_token)
+    except ValueError as exc:
+        raise ToolError(f"Authentication required: {exc}") from None
+
+    return resolved if resolved is not None else raw_token
 
 
 def _extract_error_detail(response: httpx2.Response, token: Optional[str]) -> str:
@@ -431,6 +445,34 @@ app = mcp.streamable_http_app(
     host=MCP_HOST,
     transport_security=_build_transport_security(),
 )
+
+
+class _MCPOAuthMiddleware(BaseHTTPMiddleware):
+    """Require valid Bearer auth on /mcp and advertise OAuth 2.1 metadata on 401."""
+
+    async def dispatch(self, request, call_next):
+        if request.url.path == "/mcp":
+            auth_header = request.headers.get("authorization", "")
+            parts = auth_header.split(None, 1)
+            if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+                return JSONResponse(
+                    {"error": "unauthorized", "error_description": "Bearer token required"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": build_www_authenticate_header(request)},
+                )
+            try:
+                resolve_oauth_token(parts[1].strip())
+            except ValueError as exc:
+                return JSONResponse(
+                    {"error": "invalid_token", "error_description": str(exc)},
+                    status_code=401,
+                    headers={"WWW-Authenticate": build_www_authenticate_header(request)},
+                )
+        return await call_next(request)
+
+
+app.add_middleware(_MCPOAuthMiddleware)
+app.routes.extend(build_oauth_routes(API_BASE_URL))
 
 
 if __name__ == "__main__":
